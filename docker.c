@@ -1,42 +1,27 @@
-#include <X11/Xlib.h>
+#include "version.h"
+#include "kde.h"
+#include "icons.h"
+#include "docker.h"
+#include "net.h"
+/*#include <X11/Xlib.h>*/
 #include <X11/Xutil.h>
-#include <X11/Xatom.h>
-#include <glib.h>
+/*#include <X11/Xatom.h>
+#include <glib.h>*/
 #include <assert.h>
 #include <signal.h>
 #include <stdlib.h>
-#include "version.h"
 
-char *display_string = NULL;
 Window win = None, root = None;
 Display *display = NULL;
-int width = 0, height = 0; /* excluding the border. sum of all child apps */
-GSList *windows = NULL;
-Atom systray_prop = None;
+GSList *icons = NULL;
+int width = 0, height = 0;
 int border = 1; /* blank area around icons. must be > 0 */
-gboolean exit_app = FALSE;
 gboolean horizontal = TRUE; /* layout direction */
+int icon_size = 24; /* width and height of systray icons */
 
-typedef struct
-{
-  Window id;
-  int x, y;
-  guint w, h;
-} TrayWindow;
-
-gboolean error;
-int window_error_handler(Display *d, XErrorEvent *e)
-{
-  d=d;e=e;
-  if (e->error_code == BadWindow)
-    error = TRUE;
-  else {
-    g_printerr("X ERROR NOT BAD WINDOW!\n");
-    abort();
-  }
-  return 0;
-}
-
+static char *display_string = NULL;
+/* excluding the border. sum of all child apps */
+static gboolean exit_app = FALSE;
 
 void signal_handler(int signal)
 {
@@ -45,6 +30,8 @@ void signal_handler(int signal)
   case SIGSEGV:
   case SIGPIPE:
   case SIGFPE:
+    g_printerr("Segmentation Fault or Critical Error encountered. "
+               "Dumping core and aborting.\n");
     abort();
     
   case SIGTERM:
@@ -55,7 +42,7 @@ void signal_handler(int signal)
 }
 
 
-void parseCmdLine(int argc, char **argv)
+void parse_cmd_line(int argc, char **argv)
 {
   int i;
   gboolean help = FALSE;
@@ -85,6 +72,20 @@ void parseCmdLine(int argc, char **argv)
         g_printerr("-border requires a parameter\n");
         help = TRUE;
       }
+    } else if (0 == strcasecmp(argv[i], "-iconsize")) {
+      ++i;
+      if (i < argc) {
+        int s = atoi(argv[i]);
+        if (s > 0) {
+          icon_size = s;
+        } else {
+          g_printerr("-iconsize must be a value greater than 0\n");
+          help = TRUE;
+        }
+      } else { /* argument doesn't exist */
+        g_printerr("-iconsize requires a parameter\n");
+        help = TRUE;
+      }
     } else {
       if (argv[i][0] == '-')
         help = TRUE;
@@ -97,18 +98,21 @@ void parseCmdLine(int argc, char **argv)
       g_print("Copyright 2003, Ben Jansens <ben@orodu.net>\n\n");
       g_print("Usage: %s [OPTIONS]\n\n", argv[0]);
       g_print("Options:\n");
-      g_print("  -help         Show this help.\n");
-      g_print("  -display      The X display to connect to.\n");
-      g_print("  -border       The width of the border to put around the\n"
-              "                system tray icons. Defaults to 1.\n");
-      g_print("  -vertical     Line up the icons vertically. Defaults to\n"
-              "                horizontally.\n");
+      g_print("  -help             Show this help.\n");
+      g_print("  -display DISLPAY  The X display to connect to.\n");
+      g_print("  -border           The width of the border to put around the\n"
+              "                    system tray icons. Defaults to 1.\n");
+      g_print("  -vertical         Line up the icons vertically. Defaults to\n"
+              "                    horizontally.\n");
+      g_print("  -iconsize SIZE    The size (width and height) to display\n"
+              "                    icons as in the system tray. Defaults to\n"
+              "                    24.\n");
       exit(1);
     }
   }
 }
 
-void createWindow()
+void create_main_window()
 {
   XWMHints hints;
 
@@ -118,7 +122,8 @@ void createWindow()
                             border * 2, border * 2, 0, 0, 0);
   assert(win);
 
-  hints.flags = StateHint;
+  hints.flags = StateHint | InputHint;
+  hints.input = False;
   hints.initial_state = WithdrawnState;
   XSetWMHints(display, win, &hints);
 
@@ -129,212 +134,49 @@ void createWindow()
 }
 
 
-void repositionSystrayWindows()
+void reposition_icons()
 {
   int x = border, y = border;
   GSList *it;
   
-  for (it = windows; it != NULL; it = g_slist_next(it)) {
+  for (it = icons; it != NULL; it = g_slist_next(it)) {
     TrayWindow *traywin = it->data;
     traywin->x = x;
     traywin->y = y;
     XMoveWindow(display, traywin->id, x, y);
-    x += traywin->w;
+    XSync(display, False);
+    if (horizontal)
+      x += icon_size;
+    else
+      y += icon_size;
   }
 }
 
 
-void fixGeometry()
+void fix_geometry()
 {
   GSList *it;
 
   /* find the proper width and height */
-  width = 0;
-  height = 0;
-  for (it = windows; it != NULL; it = g_slist_next(it)) {
+  width = horizontal ? 0 : icon_size;
+  height = horizontal ? icon_size : 0;
+  for (it = icons; it != NULL; it = g_slist_next(it)) {
     TrayWindow *traywin = it->data;
-    if (horizontal) {
-      width += traywin->w;
-      if (traywin->h > height)
-        height = traywin->h;
-    } else {
-      height += traywin->h;
-      if (traywin->w > width)
-        width = traywin->w;
-    }
+    if (horizontal)
+      width += icon_size;
+    else
+      height += icon_size;
   }
 
   XResizeWindow(display, win, width + border * 2, height + border * 2);
 }
 
 
-void addSystrayWindow(Window traywin_id)
-{
-  TrayWindow *traywin = NULL;
-  XErrorHandler old;
-  XEvent e;
-  int trayx = border + (horizontal ? width : 0),
-      trayy = border + (horizontal ? 0 : height);
-  
-  /* reparent it to us (if it exists) */
-  error = FALSE;
-  old = XSetErrorHandler(window_error_handler);
-  XReparentWindow(display, traywin_id, win, trayx, trayy);
-  XSync(display, False);
-  XSetErrorHandler(old);
-  if (error) /* the window doesn't exist */
-    return;
-
-  /* add it to our list */
-  traywin = g_new0(TrayWindow, 1);
-  traywin->id = traywin_id;
-  traywin->x = trayx;
-  traywin->y = trayy;
-  traywin->w = 24;
-  traywin->h = 24;
-  windows = g_slist_prepend(windows, traywin);
-
-  /* size the systray app window */
-  XResizeWindow(display, traywin_id, traywin->w, traywin->h);
-
-  /* resize our window so that the new window can fit in it */
-  fixGeometry();
-
-  /* flush before clearing, otherwise the clear isn't effective. */
-  XFlush(display);
-  /* make sure the new child will get the right stuff in its background
-     for ParentRelative. */
-  XClearWindow(display, win);
-  
-  /* show the window */
-  XMapRaised(display, traywin_id);
-}
-
-
-void removeSystrayWindow(GSList *node)
-{
-  XErrorHandler old;
-  TrayWindow *traywin = node->data;
-  Window traywin_id = traywin->id;
-
-  /* remove it from our list */
-  g_free(node->data);
-  windows = g_slist_remove_link(windows, node);
-
-  /* reparent it to root */
-  error = FALSE;
-  old = XSetErrorHandler(window_error_handler);
-  XReparentWindow(display, traywin_id, root, 0, 0);
-  XSync(display, False);
-  XSetErrorHandler(old);
-}
-
-/*
-  the Returned value must be XFree'd!!
-*/
-unsigned char *updateSystrayWindows()
-{
-  Window *val = NULL;      /* value alloc'd in Xlib, must be XFree()d */
-  Atom ret_type;
-  int ret_size;
-  unsigned long ret_bytes;
-  int result;
-  unsigned long nelements = (unsigned) -1; /* read as many as we can */
-  unsigned long maxread = nelements;
-
-  /* try get the first element */
-  result = XGetWindowProperty(display, root, systray_prop, 0l, 1l, False,
-                              AnyPropertyType, &ret_type, &ret_size,
-                              &nelements, &ret_bytes, (guchar **)&val);
-  if (! (result == Success && ret_type == XA_WINDOW &&
-         ret_size == sizeof(Window)*8 && nelements > 0)) {
-    XFree(val);
-    nelements = 0;
-  } else {
-    /* we didn't the whole property's value, more to get */
-    if (! (ret_bytes == 0 || maxread <= nelements)) {
-      int remain;
-      
-      /* get the entire property since it is larger than one element long */
-      XFree(val);
-      /*
-        the number of longs that need to be retreived to get the property's
-        entire value. The last + 1 is the first long that we retrieved above.
-      */
-      remain = (ret_bytes - 1)/sizeof(long) + 1 + 1;
-      /* dont get more than the max */
-      if (remain > sizeof(Window) * (signed)maxread)
-        remain = sizeof(Window) * (signed)maxread;
-      result = XGetWindowProperty(display, root, systray_prop, 0l, remain,
-                                  False, XA_WINDOW, &ret_type, &ret_size,
-                                  &nelements, &ret_bytes, (guchar **)&val);
-      /*
-       If the property has changed type/size, or has grown since our first
-        read of it, then stop here and try again. If it shrank, then this will
-        still work.
-      */
-      if (!(result == Success && ret_type == XA_WINDOW &&
-            ret_size == sizeof(Window)*8 && ret_bytes == 0))
-        return updateSystrayWindows();
-    }
-  }
-
-  /*
-    val is now a list of windows, and nelements is how many windows are in
-    the list.
-  */
-
-  /* add new windows to our list */
-  {
-    int i;
-    GSList *it;
-    for (i = 0; i < nelements; ++i) {
-      for (it = windows; it != NULL; it = g_slist_next(it)) {
-        TrayWindow *traywin = it->data;
-        if (traywin->id == val[i])
-          break;
-      }
-      if (!it)
-        addSystrayWindow(val[i]);
-    }
-  }
-
-  /* remove windows from our list that no longer exist in the property */
-  {
-    int i;
-    GSList *it, *next;
-    gboolean removed = FALSE; /* were any removed? */
-    
-    for (it = windows; it != NULL;) {
-      gboolean exists = FALSE;
-      for (i = 0; i < nelements; ++i) {
-        TrayWindow *traywin = it->data;
-        if (traywin->id == val[i]) {
-          exists = TRUE;
-          break;
-        }
-      }
-      next = g_slist_next(it);
-      if (!exists) {
-        removeSystrayWindow(it);
-        removed =TRUE;
-      }
-      it = next;
-    }
-
-    if (removed) {
-      /* at least one tray app was removed, so reorganize 'em all and resize*/
-      repositionSystrayWindows();
-      fixGeometry();
-    }
-  }
-}
-
-
-void eventLoop()
+void event_loop()
 {
   XEvent e;
   Window cover;
+  GSList *it;
   
   while (!exit_app) {
     while (XPending(display)) {
@@ -344,16 +186,20 @@ void eventLoop()
       {
       case PropertyNotify:
         /* systray window list has changed? */
-        if (e.xproperty.atom == systray_prop) {
+        if (e.xproperty.atom == kde_systray_prop) {
           XSelectInput(display, win, NoEventMask);
-          updateSystrayWindows();
+          kde_update_icons();
           XSelectInput(display, win, StructureNotifyMask);
 
           while (XCheckTypedEvent(display, PropertyNotify, &e));
         }
 
         break;
+
       case ConfigureNotify:
+        if (e.xany.window != win)
+          break;
+        
         /* briefly cover the entire containing window, which causes it and
            all of the icons to refresh their windows. finally, they update
            themselves when the background of the main window's parent changes.
@@ -365,6 +211,26 @@ void eventLoop()
         XDestroyWindow(display, cover);
         
         break;
+
+      case ReparentNotify:
+        if (e.xany.window == win) /* reparented to us */
+          break;
+      case UnmapNotify:
+      case DestroyNotify:
+        for (it = icons; it; it = g_slist_next(it)) {
+          if (((TrayWindow*)it->data)->id == e.xany.window) {
+            icon_remove(it);
+            break;
+          }
+        }
+        break;
+
+      case ClientMessage:
+        if (e.xclient.message_type == net_opcode_atom &&
+            e.xclient.format == 32 &&
+            e.xclient.window == net_sel_win)
+          net_message(&e.xclient);
+        
       default:
         break;
       }
@@ -372,11 +238,11 @@ void eventLoop()
     usleep(500000);
   }
 
-  /* remove/unparent all the windows */
-  while (windows) {
+  /* remove/unparent all the icons */
+  while (icons) {
     /* do the remove here explicitly, cuz the event handler isn't going to
        happen anymore. */
-    removeSystrayWindow(windows);
+    icon_remove(icons);
   }
 }
 
@@ -384,22 +250,6 @@ int main(int argc, char **argv)
 {
   struct sigaction act;
   
-  parseCmdLine(argc, argv);
-
-  display = XOpenDisplay(display_string);
-  if (!display) {
-    g_printerr("Unable to open Display %s. Exiting.\n",
-               DisplayString(display_string));
-  }
-
-  systray_prop = XInternAtom(display, "_KDE_NET_SYSTEM_TRAY_WINDOWS", False);
-  assert(systray_prop);
-
-  root = RootWindow(display, DefaultScreen(display));
-  assert(root);
-
-  createWindow();
-
   act.sa_handler = signal_handler;
   act.sa_flags = 0;
   sigaction(SIGSEGV, &act, NULL);
@@ -409,12 +259,29 @@ int main(int argc, char **argv)
   sigaction(SIGINT, &act, NULL);
   sigaction(SIGHUP, &act, NULL);
 
-  XSelectInput(display, root, PropertyChangeMask);
-  updateSystrayWindows();
+  parse_cmd_line(argc, argv);
 
+  display = XOpenDisplay(display_string);
+  if (!display) {
+    g_printerr("Unable to open Display %s. Exiting.\n",
+               DisplayString(display_string));
+  }
+
+  root = RootWindow(display, DefaultScreen(display));
+  assert(root);
+
+  create_main_window();
+
+  /* set up to find KDE systray icons, and get any that already exist */
+  kde_init();
+
+  net_init();
+
+  /* we want to get ConfigureNotify events, and assume our parent's background
+     has changed when we do, so we need to refresh ourself to match */
   XSelectInput(display, win, StructureNotifyMask);
   
-  eventLoop();
+  event_loop();
 
   XCloseDisplay(display);
 }

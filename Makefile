@@ -2,7 +2,7 @@ PREFIX=/usr/local
 XLIBPATH=/usr/X11R6/lib
 
 target=docker
-sources=docker.c
+sources=docker.c kde.c icons.c xproperty.c net.c
 
 all: $(target)
 	@echo Build Successful
@@ -20,4 +20,4 @@ uninstall:
 	rm -f $(PREFIX)/$(target)
 
 clean:
-	rm -f core *.o $(target)
+	rm -f core *.o .\#* *\~ $(target)
