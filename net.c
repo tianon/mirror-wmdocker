@@ -82,7 +82,7 @@ void net_message(XClientMessageEvent *e)
   {
   case SYSTEM_TRAY_REQUEST_DOCK: /* dock a new icon */
     id = e->data.l[2];
-    if (icon_add(id, NET))
+    if (id && icon_add(id, NET))
       XSelectInput(display, id, StructureNotifyMask);
     break;
 

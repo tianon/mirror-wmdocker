@@ -11,6 +11,7 @@ extern int width, height;
 extern int border;
 extern gboolean horizontal;
 extern int icon_size;
+extern gboolean wmaker;
 
 typedef enum {
   KDE = 1, /* kde specific */

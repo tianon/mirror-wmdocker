@@ -39,7 +39,14 @@ gboolean icon_add(Window id, TrayWindowType type)
 
   assert(id);
   assert(type);
-  
+
+  if (wmaker) {
+    /* do we have room in our window for another icon? */
+    int max = (width / icon_size) * (height / icon_size);
+    if (g_slist_length(icons) >= max)
+      return; // no room, sorry! REJECTED!
+  }
+
   traywin = g_new0(TrayWindow, 1);
   traywin->type = type;
   traywin->id = id;
@@ -50,11 +57,22 @@ gboolean icon_add(Window id, TrayWindowType type)
   }
 
   /* find the positon for the systray app window */
-  traywin->x = border + (horizontal ? width : 0);
-  traywin->y = border + (horizontal ? 0 : height);
+  if (!wmaker) {
+    traywin->x = border + (horizontal ? width : 0);
+    traywin->y = border + (horizontal ? 0 : height);
+  } else {
+    int count = g_slist_length(icons);
+    traywin->x = border + ((width % icon_size) / 2) +
+      (count % (width / icon_size)) * icon_size;
+    traywin->y = border + ((height % icon_size) / 2) +
+      (count / (height / icon_size)) * icon_size;
+  }
 
   /* add the new icon to the list */
   icons = g_slist_append(icons, traywin);
+
+  /* watch for the icon trying to resize itself! BAD ICON! BAD! */
+  XSelectInput(display, traywin->id, StructureNotifyMask);
 
   /* position and size the icon window */
   XMoveResizeWindow(display, traywin->id,
@@ -84,6 +102,8 @@ void icon_remove(GSList *node)
 
   if (traywin->type == NET)
     net_icon_remove(traywin);
+
+  XSelectInput(display, traywin->id, NoEventMask);
   
   /* remove it from our list */
   g_free(node->data);

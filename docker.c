@@ -11,7 +11,11 @@
 #include <signal.h>
 #include <stdlib.h>
 
-Window win = None, root = None;
+int argc;
+char **argv;
+
+Window win = None, hint_win = None, root = None;
+gboolean wmaker = FALSE; /* WindowMakerMode!!! wheeee */
 Display *display = NULL;
 GSList *icons = NULL;
 int width = 0, height = 0;
@@ -28,12 +32,12 @@ void signal_handler(int signal)
   switch (signal)
   {
   case SIGSEGV:
-  case SIGPIPE:
   case SIGFPE:
     g_printerr("Segmentation Fault or Critical Error encountered. "
                "Dumping core and aborting.\n");
     abort();
     
+  case SIGPIPE:
   case SIGTERM:
   case SIGINT:
   case SIGHUP:
@@ -42,7 +46,7 @@ void signal_handler(int signal)
 }
 
 
-void parse_cmd_line(int argc, char **argv)
+void parse_cmd_line()
 {
   int i;
   gboolean help = FALSE;
@@ -56,10 +60,13 @@ void parse_cmd_line(int argc, char **argv)
         g_printerr("-display requires a parameter\n");
         help = TRUE;
       }
+    } else if (0 == strcasecmp(argv[i], "-wmaker")) {
+      wmaker = TRUE;
     } else if (0 == strcasecmp(argv[i], "-vertical")) {
       horizontal = FALSE;
     } else if (0 == strcasecmp(argv[i], "-border")) {
       ++i;
+
       if (i < argc) {
         int b = atoi(argv[i]);
         if (b > 0) {
@@ -72,7 +79,7 @@ void parse_cmd_line(int argc, char **argv)
         g_printerr("-border requires a parameter\n");
         help = TRUE;
       }
-    } else if (0 == strcasecmp(argv[i], "-iconsize")) {
+      } else if (0 == strcasecmp(argv[i], "-iconsize")) {
       ++i;
       if (i < argc) {
         int s = atoi(argv[i]);
@@ -104,6 +111,11 @@ void parse_cmd_line(int argc, char **argv)
               "                    system tray icons. Defaults to 1.\n");
       g_print("  -vertical         Line up the icons vertically. Defaults to\n"
               "                    horizontally.\n");
+      g_print("  -wmaker           WindowMaker mode. This makes docker a\n"
+              "                    fixed size (64x64) to appear nicely in\n"
+              "                    in WindowMaker.\n"
+              "                    Note: In this mode, you have a fixed\n"
+              "                    number of icons that docker can hold.\n");
       g_print("  -iconsize SIZE    The size (width and height) to display\n"
               "                    icons as in the system tray. Defaults to\n"
               "                    24.\n");
@@ -112,22 +124,57 @@ void parse_cmd_line(int argc, char **argv)
   }
 }
 
+
+void create_hint_win()
+{
+  XWMHints hints;
+  XClassHint classhints;
+
+  hint_win = XCreateSimpleWindow(display, root, 0, 0, 1, 1, 0, 0, 0);
+  assert(hint_win);
+
+  hints.flags = StateHint | WindowGroupHint | IconWindowHint;
+  hints.initial_state = WithdrawnState;
+  hints.window_group = hint_win;
+  hints.icon_window = win;
+
+  classhints.res_name = "docker";
+  classhints.res_class = "Docker";
+
+  XSetWMProperties(display, hint_win, NULL, NULL, argv, argc,
+                   NULL, &hints, &classhints);
+
+  XMapWindow(display, hint_win);
+}
+
+
 void create_main_window()
 {
   XWMHints hints;
+  XTextProperty text;
 
-  assert(border > 0); /* the border must be > 0 ! */
-  
-  win = XCreateSimpleWindow(display, root, -1, -1,
-                            border * 2, border * 2, 0, 0, 0);
+  /* the border must be > 0 if not in wmaker mode */
+  assert(wmaker || border > 0);
+
+  if (!wmaker)
+    win = XCreateSimpleWindow(display, root, 0, 0,
+                              border * 2, border * 2, 0, 0, 0);
+  else
+    win = XCreateSimpleWindow(display, root, 0, 0,
+                              64, 64, 0, 0, 0);
+    
   assert(win);
 
-  hints.flags = StateHint | InputHint;
-  hints.input = False;
+  char *name = "Docker";
+  XStringListToTextProperty(&name, 1, &text);
+  XSetWMName(display, win, &text);
+
+  hints.flags = StateHint;
   hints.initial_state = WithdrawnState;
   XSetWMHints(display, win, &hints);
-
-  XMapWindow(display, win);
+  
+  create_hint_win();
+  
   XSync(display, False);
   XSetWindowBackgroundPixmap(display, win, ParentRelative);
   XClearWindow(display, win);
@@ -136,7 +183,8 @@ void create_main_window()
 
 void reposition_icons()
 {
-  int x = border, y = border;
+  int x = border + ((width % icon_size) / 2),
+      y = border + ((height % icon_size) / 2);
   GSList *it;
   
   for (it = icons; it != NULL; it = g_slist_next(it)) {
@@ -145,7 +193,13 @@ void reposition_icons()
     traywin->y = y;
     XMoveWindow(display, traywin->id, x, y);
     XSync(display, False);
-    if (horizontal)
+    if (wmaker) {
+      x += icon_size;
+      if (x + icon_size > width) {
+        x = border;
+        y += icon_size;
+      }
+    } else if (horizontal)
       x += icon_size;
     else
       y += icon_size;
@@ -157,6 +211,9 @@ void fix_geometry()
 {
   GSList *it;
 
+  /* in wmaker mode we're a fixed size */
+  if (wmaker) return;
+  
   /* find the proper width and height */
   width = horizontal ? 0 : icon_size;
   height = horizontal ? icon_size : 0;
@@ -197,8 +254,20 @@ void event_loop()
         break;
 
       case ConfigureNotify:
-        if (e.xany.window != win)
+        if (e.xany.window != win) {
+          /* find the icon it pertains to and beat it into submission */
+          GSList *it;
+  
+          for (it = icons; it != NULL; it = g_slist_next(it)) {
+            TrayWindow *traywin = it->data;
+            if (traywin->id == e.xany.window) {
+              XMoveResizeWindow(display, traywin->id, traywin->x, traywin->y,
+                                icon_size, icon_size);
+              break;
+            }
+          }
           break;
+        }
         
         /* briefly cover the entire containing window, which causes it and
            all of the icons to refresh their windows. finally, they update
@@ -246,8 +315,10 @@ void event_loop()
   }
 }
 
-int main(int argc, char **argv)
+int main(int c, char **v)
 {
+  argc = c; argv = v;
+  
   struct sigaction act;
   
   act.sa_handler = signal_handler;
@@ -270,6 +341,9 @@ int main(int argc, char **argv)
   root = RootWindow(display, DefaultScreen(display));
   assert(root);
 
+  if (wmaker)
+    width = height = 64 - border * 2;
+  
   create_main_window();
 
   /* set up to find KDE systray icons, and get any that already exist */
