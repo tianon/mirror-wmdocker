@@ -15,7 +15,6 @@ GSList *windows = NULL;
 Atom systray_prop = None;
 int border = 1; /* blank area around icons. must be > 0 */
 gboolean exit_app = FALSE;
-int ignore_configure = 0; /* number of config events i generated, ignore em */
 gboolean horizontal = TRUE; /* layout direction */
 
 typedef struct
@@ -130,48 +129,6 @@ void createWindow()
 }
 
 
-void configureSystrayWindow(TrayWindow *traywin)
-{
-    XEvent e;
-
-    e.type = ConfigureNotify;
-    e.xconfigure.display = display;
-    e.xconfigure.event = traywin->id;
-    e.xconfigure.window = traywin->id;
-    e.xconfigure.x = traywin->x;
-    e.xconfigure.y = traywin->y;
-    e.xconfigure.width = traywin->w;
-    e.xconfigure.height = traywin->h;
-    e.xconfigure.border_width = 0;
-    e.xconfigure.above = win;
-    e.xconfigure.override_redirect = False;
-
-    XSendEvent(display, traywin->id, False, StructureNotifyMask, &e);
-}
-
-
-void configureSystrayWindows()
-{
-  GSList *it;
-  
-  for (it = windows; it != NULL; it = g_slist_next(it))
-    configureSystrayWindow(it->data);
-}
-
-
-void resetSystrayWindows()
-{
-  GSList *it;
-  
-  for (it = windows; it != NULL; it = g_slist_next(it)) {
-    TrayWindow *traywin = it->data;
-    XUnmapWindow(display, traywin->id);
-    XMapWindow(display, traywin->id);
-    ignore_configure+=2;
-  }
-}
-
-
 void repositionSystrayWindows()
 {
   int x = border, y = border;
@@ -184,14 +141,13 @@ void repositionSystrayWindows()
     XMoveWindow(display, traywin->id, x, y);
     x += traywin->w;
   }
-  configureSystrayWindows();
 }
 
 
 void fixGeometry()
 {
   GSList *it;
-  
+
   /* find the proper width and height */
   width = 0;
   height = 0;
@@ -209,12 +165,6 @@ void fixGeometry()
   }
 
   XResizeWindow(display, win, width + border * 2, height + border * 2);
-  /* flush before clearing, otherwise the clear isn't effective. */
-  XFlush(display);
-  /* make sure the new child will get the right stuff in its background for
-     ParentRelative. */
-  XClearWindow(display, win);
-  ignore_configure++;
 }
 
 
@@ -242,7 +192,7 @@ void addSystrayWindow(Window traywin_id)
   traywin->y = trayy;
   traywin->w = 24;
   traywin->h = 24;
-  windows = g_slist_append(windows, traywin);
+  windows = g_slist_prepend(windows, traywin);
 
   /* size the systray app window */
   XResizeWindow(display, traywin_id, traywin->w, traywin->h);
@@ -250,9 +200,14 @@ void addSystrayWindow(Window traywin_id)
   /* resize our window so that the new window can fit in it */
   fixGeometry();
 
+  /* flush before clearing, otherwise the clear isn't effective. */
+  XFlush(display);
+  /* make sure the new child will get the right stuff in its background
+     for ParentRelative. */
+  XClearWindow(display, win);
+  
   /* show the window */
   XMapRaised(display, traywin_id);
-  ignore_configure++;
 }
 
 
@@ -272,8 +227,6 @@ void removeSystrayWindow(GSList *node)
   XReparentWindow(display, traywin_id, root, 0, 0);
   XSync(display, False);
   XSetErrorHandler(old);
-  if (!error)
-    ignore_configure++;
 }
 
 /*
@@ -316,7 +269,7 @@ unsigned char *updateSystrayWindows()
                                   False, XA_WINDOW, &ret_type, &ret_size,
                                   &nelements, &ret_bytes, (guchar **)&val);
       /*
-        If the property has changed type/size, or has grown since our first
+       If the property has changed type/size, or has grown since our first
         read of it, then stop here and try again. If it shrank, then this will
         still work.
       */
@@ -377,26 +330,40 @@ unsigned char *updateSystrayWindows()
   }
 }
 
+
 void eventLoop()
 {
   XEvent e;
+  Window cover;
   
   while (!exit_app) {
     while (XPending(display)) {
       XNextEvent(display, &e);
+
       switch (e.type)
       {
       case PropertyNotify:
         /* systray window list has changed? */
-        if (e.xproperty.atom == systray_prop)
+        if (e.xproperty.atom == systray_prop) {
+          XSelectInput(display, win, NoEventMask);
           updateSystrayWindows();
+          XSelectInput(display, win, StructureNotifyMask);
+
+          while (XCheckTypedEvent(display, PropertyNotify, &e));
+        }
+
         break;
       case ConfigureNotify:
-        if (ignore_configure) {
-          ignore_configure--;
-          break;
-        }
-        resetSystrayWindows();
+        /* briefly cover the entire containing window, which causes it and
+           all of the icons to refresh their windows. finally, they update
+           themselves when the background of the main window's parent changes.
+        */
+        cover = XCreateSimpleWindow(display, win, 0, 0,
+                                    border * 2 + width, border * 2 + height,
+                                    0, 0, 0);
+        XMapWindow(display, cover);
+        XDestroyWindow(display, cover);
+        
         break;
       default:
         break;
@@ -434,7 +401,6 @@ int main(int argc, char **argv)
   createWindow();
 
   act.sa_handler = signal_handler;
-/*  act.sa_mask = sigset_t();*/
   act.sa_flags = 0;
   sigaction(SIGSEGV, &act, NULL);
   sigaction(SIGPIPE, &act, NULL);
@@ -446,7 +412,6 @@ int main(int argc, char **argv)
   XSelectInput(display, root, PropertyChangeMask);
   updateSystrayWindows();
 
-  ignore_configure = 0;
   XSelectInput(display, win, StructureNotifyMask);
   
   eventLoop();

@@ -11,13 +11,12 @@ the panel/environment.
 
 Docker requires a KDE3 compliant window manager to function in properly, and
 since it is a docking application, the window manager needs to also support
-WindowMaker Dock Apps. The only window managers that meet this requirement to
-my knowledge are:
- - Kwin (http://www.kde.org)
+WindowMaker Dock Apps. The only window manager that meets this requirement to
+my knowledge is:
  - Openbox 2 (http://icculus.org/openbox)
 If you know of any other window managers that support the KDE3 hints for the
-system tray (i.e. that docker works in) please let me know so I can add them to
-this list, and test docker out in them!
+system tray and docking apps (i.e. that docker works in) please let me know so
+I can add them to this list, and test docker out in them!
 
 Who wrote Docker?
 
