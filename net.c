@@ -15,14 +15,14 @@ static Atom net_message_data_atom;
 #define SYSTEM_TRAY_BEGIN_MESSAGE   1
 #define SYSTEM_TRAY_CANCEL_MESSAGE  2
          
-static net_create_selection_window()
+static void net_create_selection_window()
 {
   net_sel_win = XCreateSimpleWindow(display, root, -1, -1, 1, 1, 0, 0, 0);
   assert(net_sel_win);
 }
 
 
-static net_destroy_selection_window()
+static void net_destroy_selection_window()
 {
   XDestroyWindow(display, net_sel_win);
   net_sel_win = None;
@@ -71,7 +71,7 @@ void net_destroy()
 
 void net_message(XClientMessageEvent *e)
 {
-  long opcode;
+  unsigned long opcode;
   Window id;
 
   assert(e);

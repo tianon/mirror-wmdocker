@@ -9,6 +9,9 @@ PREFIX=/usr/local
 # Change this XLIBPATH to point to your X11 development package's installation
 XLIBPATH=/usr/X11R6/lib
 
+# Sets some flags for stricter compiling
+CFLAGS=-pedantic -Wall -W -O
+
 #-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#
 #                                                                 #
 #  Leave the rest of the Makefile alone if you want it to build!  #
@@ -16,7 +19,7 @@ XLIBPATH=/usr/X11R6/lib
 #-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#
 
 PACKAGE=docker
-VERSION=1.4
+VERSION=1.5
 
 target=docker
 sources=docker.c kde.c icons.c xproperty.c net.c
@@ -27,8 +30,8 @@ all: $(target) $(sources) $(headers)
 	@echo Build Successful
 
 $(target): $(sources:.c=.o)
-	$(CC) $(CFLAGS) -L$(XLIBPATH) -lX11 `pkg-config --libs glib-2.0` \
-		$^ -o $@
+	$(CC) $(CFLAGS) -L$(XLIBPATH) -lX11 \
+		`pkg-config --libs glib-2.0` $^ -o $@
 
 %.o: %.c
 	$(CC) -c $(CFLAGS) `pkg-config --cflags glib-2.0` $<

@@ -3,13 +3,13 @@
 #include "icons.h"
 #include "docker.h"
 #include "net.h"
-/*#include <X11/Xlib.h>*/
-#include <X11/Xutil.h>
-/*#include <X11/Xatom.h>
-#include <glib.h>*/
+
 #include <assert.h>
 #include <signal.h>
 #include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <X11/Xutil.h>
 
 int argc;
 char **argv;
@@ -152,6 +152,7 @@ void create_main_window()
 {
   XWMHints hints;
   XTextProperty text;
+  char *name = "Docker";
 
   /* the border must be > 0 if not in wmaker mode */
   assert(wmaker || border > 0);
@@ -165,7 +166,6 @@ void create_main_window()
     
   assert(win);
 
-  char *name = "Docker";
   XStringListToTextProperty(&name, 1, &text);
   XSetWMName(display, win, &text);
 
@@ -218,7 +218,6 @@ void fix_geometry()
   width = horizontal ? 0 : icon_size;
   height = horizontal ? icon_size : 0;
   for (it = icons; it != NULL; it = g_slist_next(it)) {
-    TrayWindow *traywin = it->data;
     if (horizontal)
       width += icon_size;
     else
@@ -317,9 +316,9 @@ void event_loop()
 
 int main(int c, char **v)
 {
-  argc = c; argv = v;
-  
   struct sigaction act;
+  
+  argc = c; argv = v;
   
   act.sa_handler = signal_handler;
   act.sa_flags = 0;
@@ -358,4 +357,6 @@ int main(int c, char **v)
   event_loop();
 
   XCloseDisplay(display);
+
+  return 0;
 }

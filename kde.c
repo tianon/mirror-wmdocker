@@ -1,4 +1,5 @@
 #include "kde.h"
+#include "icons.h"
 #include "docker.h"
 #include "xproperty.h"
 #include <assert.h>
@@ -20,7 +21,7 @@ void kde_update_icons()
 {
   gulong count = (unsigned) -1; /* grab as many as possible */
   Window *ids;
-  int i;
+  unsigned int i;
   GSList *it, *next;
   gboolean removed = FALSE; /* were any removed? */
 

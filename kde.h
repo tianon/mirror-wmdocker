@@ -7,5 +7,6 @@
 extern Atom kde_systray_prop;
 
 void kde_update_icons();
+void kde_init();
 
 #endif /* __kde_h */

@@ -1,5 +1,7 @@
 #include "icons.h"
+#include "net.h"
 #include <assert.h>
+#include <stdlib.h>
 
 gboolean error;
 int window_error_handler(Display *d, XErrorEvent *e)
@@ -35,16 +37,15 @@ gboolean icon_swallow(TrayWindow *traywin)
 gboolean icon_add(Window id, TrayWindowType type)
 {
   TrayWindow *traywin;
-  XEvent e;
 
   assert(id);
   assert(type);
 
   if (wmaker) {
     /* do we have room in our window for another icon? */
-    int max = (width / icon_size) * (height / icon_size);
+    unsigned int max = (width / icon_size) * (height / icon_size);
     if (g_slist_length(icons) >= max)
-      return; // no room, sorry! REJECTED!
+      return FALSE; /* no room, sorry! REJECTED! */
   }
 
   traywin = g_new0(TrayWindow, 1);
