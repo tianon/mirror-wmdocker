@@ -258,6 +258,7 @@ void addSystrayWindow(Window traywin_id)
 
 void removeSystrayWindow(GSList *node)
 {
+  XErrorHandler old;
   TrayWindow *traywin = node->data;
   Window traywin_id = traywin->id;
 
@@ -266,8 +267,13 @@ void removeSystrayWindow(GSList *node)
   windows = g_slist_remove_link(windows, node);
 
   /* reparent it to root */
+  error = FALSE;
+  old = XSetErrorHandler(window_error_handler);
   XReparentWindow(display, traywin_id, root, 0, 0);
-  ignore_configure++;
+  XSync(display, False);
+  XSetErrorHandler(old);
+  if (!error)
+    ignore_configure++;
 }
 
 /*
